@@ -66,6 +66,21 @@
       },
       "bill_history": {
         "name": "账单明细"
+      },
+      "total_charge": {
+        "name": "Last total charge"
+      },
+      "garbage_fee": {
+        "name": "Last garbage fee"
+      },
+      "current_price": {
+        "name": "Current water price"
+      },
+      "year_usage": {
+        "name": "Usage this year"
+      },
+      "tier_remaining": {
+        "name": "Remaining in tier"
       }
     }
   }

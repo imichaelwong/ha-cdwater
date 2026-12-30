@@ -35,7 +35,75 @@ def _bill_attr(data: Snapshot, bill_index: int) -> dict[str, Any]:
     return {f"上月_{k}": v for k, v in asdict(data.bills[bill_index]).items()}
 
 
+def _total_charge(data: Snapshot) -> float | None:
+    bill = data.last_bill
+    if bill is None:
+        return None
+    return round(bill.charge_cny + (data.garbage_for(bill.month) or 0.0), 2)
+
+
+def _tier_attr(data: Snapshot) -> dict[str, Any]:
+    if data.tiers is None:
+        return {}
+    return {
+        "当前阶梯": data.tiers.level,
+        **{f"第{n}阶梯用水量": data.tiers.used[n - 1] for n in (1, 2, 3)},
+        **{f"第{n}阶梯单价": data.tiers.prices[n - 1] for n in (1, 2, 3)},
+    }
+
+
 SENSORS = (
+    CdWaterSensorDescription(
+        key="total_charge",
+        translation_key="total_charge",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="CNY",
+        icon="mdi:receipt-text",
+        value=_total_charge,
+        extra=lambda data: {
+            "month": data.last_bill.month,
+            "水费": data.last_bill.charge_cny,
+            "垃圾处理费": data.garbage_for(data.last_bill.month),
+        }
+        if data.last_bill
+        else {},
+    ),
+    CdWaterSensorDescription(
+        key="garbage_fee",
+        translation_key="garbage_fee",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="CNY",
+        icon="mdi:trash-can-outline",
+        value=lambda data: data.garbage[0].amount_cny if data.garbage else None,
+        extra=lambda data: {
+            "应交垃圾处理费": data.garbage_due_cny,
+            "bills": [asdict(g) for g in data.garbage or []],
+        },
+    ),
+    CdWaterSensorDescription(
+        key="current_price",
+        translation_key="current_price",
+        native_unit_of_measurement="CNY/m³",
+        icon="mdi:currency-cny",
+        value=lambda data: data.tiers.price if data.tiers else None,
+        extra=_tier_attr,
+    ),
+    CdWaterSensorDescription(
+        key="year_usage",
+        translation_key="year_usage",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        value=lambda data: data.tiers.total if data.tiers else None,
+        extra=_tier_attr,
+    ),
+    CdWaterSensorDescription(
+        key="tier_remaining",
+        translation_key="tier_remaining",
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        icon="mdi:water-percent",
+        value=lambda data: data.tiers.remaining if data.tiers else None,
+        extra=_tier_attr,
+    ),
     CdWaterSensorDescription(
         key="prepaid_balance",
         translation_key="prepaid_balance",
@@ -96,7 +164,10 @@ SENSORS = (
         translation_key="bill_history",
         icon="mdi:format-list-bulleted",
         value=lambda data: len(data.bills),
-        extra=lambda data: {"bills": [asdict(b) for b in data.bills]},
+        extra=lambda data: {
+            "bills": [asdict(b) for b in data.bills],
+            "garbage": [asdict(g) for g in data.garbage or []],
+        },
     ),
 )
 

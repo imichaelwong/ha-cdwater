@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass
@@ -30,6 +31,10 @@ _HEADERS = {
     "Channel": "wwt",
 }
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=40)
+# Yearly tier ceilings in m³; the portal hard-codes the same numbers in its page.
+TIER_LIMITS = (216.0, 300.0)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class CdWaterError(Exception):
@@ -59,6 +64,44 @@ class Bill:
     status: str
 
 
+@dataclass(frozen=True)
+class GarbageBill:
+    """One monthly household garbage fee."""
+
+    month: str
+    amount_cny: float
+    status: str
+    pay_time: str
+
+
+@dataclass(frozen=True)
+class Tiers:
+    """Tiered water usage of the current year."""
+
+    used: tuple[float, float, float]
+    prices: tuple[float, float, float]
+
+    @property
+    def total(self) -> float:
+        return sum(self.used)
+
+    @property
+    def level(self) -> int:
+        """Tier (1-3) that the next cubic metre is billed in."""
+        return 1 + sum(self.total >= limit for limit in TIER_LIMITS)
+
+    @property
+    def price(self) -> float | None:
+        return self.prices[self.level - 1] or None
+
+    @property
+    def remaining(self) -> float | None:
+        """m³ left in the current tier; None in the open-ended top tier."""
+        if self.level > len(TIER_LIMITS):
+            return None
+        return TIER_LIMITS[self.level - 1] - self.total
+
+
 @dataclass
 class Snapshot:
     """Everything one refresh returns."""
@@ -72,6 +115,12 @@ class Snapshot:
     balance_cny: float | None
     bills: list[Bill]
     updated_at: str | None = None
+    garbage_due_cny: float = 0.0
+    garbage: list[GarbageBill] | None = None
+    tiers: Tiers | None = None
+
+    def garbage_for(self, month: str) -> float | None:
+        return next((g.amount_cny for g in self.garbage or [] if g.month == month), None)
 
     @property
     def last_bill(self) -> Bill | None:
@@ -133,6 +182,48 @@ def parse_bills(rows: list[dict], arrears_total: float) -> list[Bill]:
     return bills
 
 
+def _month(row: dict) -> str | None:
+    """Bill month of a garbage row as YYYY-MM."""
+    digits = "".join(c for c in str(row.get("month") or "") if c.isdigit())
+    if len(digits) != 6:
+        year = row.get("lY") or row.get("iLJFY")
+        month = row.get("iM") or row.get("iLJFM")
+        if not (year and month):
+            return None
+        digits = f"{int(year):04d}{int(month):02d}"
+    return f"{digits[:4]}-{digits[4:]}"
+
+
+def parse_garbage(rows: list[dict]) -> list[GarbageBill]:
+    """Convert portal garbage fee rows, newest first; one entry per month."""
+    months: dict[str, dict] = {}
+    for row in rows:
+        month = _month(row)
+        if month is None:
+            continue
+        item = months.setdefault(month, {"amount": 0.0, "owed": 0.0, "paid_at": ""})
+        owed = _num(row.get("arrearMoney"))
+        item["amount"] += _num(row.get("totalMoney")) or owed
+        item["owed"] += max(owed, 0.0)
+        item["paid_at"] = item["paid_at"] or str(row.get("paymentTime") or row.get("dlJiaoFeiRQ") or "")[:10]
+    return [
+        GarbageBill(
+            month=month,
+            amount_cny=round(item["amount"], 2),
+            status="未缴" if item["owed"] > 0 else "已缴",
+            pay_time=item["paid_at"],
+        )
+        for month, item in sorted(months.items(), reverse=True)
+    ]
+
+
+def parse_tiers(data: dict) -> Tiers:
+    return Tiers(
+        used=tuple(_num(data.get(f"tier{n}")) for n in (1, 2, 3)),
+        prices=tuple(_num(data.get(f"tiernoprice{n}")) for n in (1, 2, 3)),
+    )
+
+
 class CdWaterClient:
     """Stateless client; the caller supplies the aiohttp session."""
 
@@ -190,6 +281,16 @@ class CdWaterClient:
         )
         return [str(row.get("cusNo") or row.get("sCid")) for row in rows or []]
 
+    async def _optional(self, path: str, body: bytes):
+        """A secondary query whose failure must not hide the water bills."""
+        try:
+            return await self._request("POST", "kgShuifeiCxlingtouTest/" + path, body=body)
+        except CdWaterAuthError:
+            raise
+        except CdWaterError as err:
+            _LOGGER.warning("%s failed: %s", path, err)
+            return None
+
     async def async_query(self, kh: str) -> Snapshot:
         if not (self.openid and self.token):
             raise CdWaterAuthError("还没有扫码登录")
@@ -202,7 +303,12 @@ class CdWaterClient:
         bills = parse_bills(rows, total)
         if not bills:
             raise CdWaterError("没有查到账单")
+        garbage = await self._optional("listByNearlyYearGarbage", body)
+        tiers = await self._optional("getLatestTierWater", _encrypt({"id": kh}))
         return Snapshot(
+            garbage_due_cny=_num(summary.get("garbagefee")),
+            garbage=parse_garbage(garbage) if isinstance(garbage, list) else [],
+            tiers=parse_tiers(tiers) if isinstance(tiers, dict) else None,
             kh=kh,
             arrears_water_cny=_num(summary.get("arrearmoney")),
             penalty_cny=_num(summary.get("penalty")),

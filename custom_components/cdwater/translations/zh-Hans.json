@@ -66,6 +66,21 @@
       },
       "bill_history": {
         "name": "账单明细"
+      },
+      "total_charge": {
+        "name": "上期合计费用"
+      },
+      "garbage_fee": {
+        "name": "上期垃圾处理费"
+      },
+      "current_price": {
+        "name": "当前水价"
+      },
+      "year_usage": {
+        "name": "本年累计用水"
+      },
+      "tier_remaining": {
+        "name": "本阶梯剩余水量"
       }
     }
   }
