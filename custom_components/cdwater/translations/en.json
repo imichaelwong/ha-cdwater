@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Chengdu Water",
+        "description": "Enter the 9-digit water account number from the online bill inquiry page.",
+        "data": {
+          "kh": "Account number (9 digits)",
+          "name": "Display name (optional)",
+          "scan_interval": "Update interval (hours; frequent queries may trigger WAF)"
+        }
+      },
+      "init": {
+        "title": "Chengdu Water options",
+        "data": {
+          "scan_interval": "Update interval (hours)"
+        }
+      },
+      "qr": {
+        "title": "Log in with WeChat",
+        "description": "Scan with WeChat, approve on the phone, then press Submit.\n\n![qr]({qr})"
+      }
+    },
+    "error": {
+      "invalid_kh": "The account number must be exactly 9 digits",
+      "not_scanned": "Not scanned yet",
+      "expired": "QR code expired, scan the new one"
+    },
+    "abort": {
+      "already_configured": "This account number is already configured",
+      "reauth_successful": "Logged in",
+      "reconfigure_successful": "Logged in",
+      "not_bound": "Account not bound to this WeChat",
+      "cannot_connect": "Cannot connect"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Chengdu Water options",
+        "data": {
+          "scan_interval": "Update interval (hours)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "prepaid_balance": {
+        "name": "预付费余额"
+      },
+      "arrears": {
+        "name": "共计欠费"
+      },
+      "bill_month": {
+        "name": "上期账单月"
+      },
+      "bill_usage": {
+        "name": "上期用水量"
+      },
+      "bill_charge": {
+        "name": "上期水费"
+      },
+      "bill_reading": {
+        "name": "本期表底数"
+      },
+      "bill_history": {
+        "name": "账单明细"
+      }
+    }
+  }
+}
