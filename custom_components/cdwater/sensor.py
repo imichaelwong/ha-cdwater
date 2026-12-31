@@ -212,4 +212,8 @@ class CdWaterSensor(CoordinatorEntity[CdWaterCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         extra = self.entity_description.extra
         data = self.coordinator.data
-        return (extra(data) if extra else {}) | {"updated_at": data.updated_at}
+        return (extra(data) if extra else {}) | {
+            "updated_at": data.updated_at,
+            "data_stale": data.stale,
+            "login_expired": data.login_expired,
+        }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TypedDict
@@ -14,16 +15,24 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
 
-from .api import CdWaterAuthError, CdWaterClient, CdWaterError, Snapshot
+from .api import (
+    CdWaterAuthError,
+    CdWaterClient,
+    CdWaterError,
+    Snapshot,
+    snapshot_from_dict,
+    snapshot_to_dict,
+)
 
 DOMAIN = "cdwater"
 PLATFORMS = (Platform.SENSOR,)
-DEFAULT_SCAN_HOURS = 6
+DEFAULT_SCAN_HOURS = 24
 DEFAULT_DEVICE_NAME = "成都自来水"
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,7 +82,11 @@ class CdWaterCoordinator(DataUpdateCoordinator[Snapshot]):
             _LOGGER,
             name=f"cdwater {entry.data['kh']}",
             config_entry=entry,
-            update_interval=timedelta(hours=entry.data.get("scan_interval", DEFAULT_SCAN_HOURS)),
+            update_interval=timedelta(
+                hours=entry.options.get(
+                    "scan_interval", entry.data.get("scan_interval", DEFAULT_SCAN_HOURS)
+                )
+            ),
             always_update=False,
         )
         self.kh = entry.data["kh"]
@@ -83,14 +96,35 @@ class CdWaterCoordinator(DataUpdateCoordinator[Snapshot]):
             entry.data.get("openid", ""),
             entry.data.get("token", ""),
         )
+        self.entry = entry
+        self.store: Store[dict] = Store(hass, 1, f"{DOMAIN}.snapshot.{self.kh}", private=True)
+        self.cached: Snapshot | None = None
+
+    async def _async_setup(self) -> None:
+        """Load the last successful read so a lapsed login does not blank it."""
+        if data := await self.store.async_load():
+            try:
+                self.cached = snapshot_from_dict(data)
+            except (KeyError, TypeError, ValueError):
+                _LOGGER.warning("Ignoring unreadable saved water data")
 
     async def _async_update_data(self) -> Snapshot:
         try:
-            return await self.client.async_query(self.kh)
+            snapshot = await self.client.async_query(self.kh)
         except CdWaterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            if self.cached is None:
+                raise ConfigEntryAuthFailed(str(err)) from err
+            # Keep showing the last read and still ask for a new QR scan.
+            self.entry.async_start_reauth(self.hass)
+            return replace(self.cached, stale=True, login_expired=True)
         except CdWaterError as err:
-            raise UpdateFailed(str(err)) from err
+            if self.cached is None:
+                raise UpdateFailed(str(err)) from err
+            _LOGGER.warning("Keeping last water data: %s", err)
+            return replace(self.cached, stale=True)
+        self.cached = snapshot
+        await self.store.async_save(snapshot_to_dict(snapshot))
+        return snapshot
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:

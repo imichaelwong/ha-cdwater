@@ -12,7 +12,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 import aiohttp
@@ -118,6 +118,8 @@ class Snapshot:
     garbage_due_cny: float = 0.0
     garbage: list[GarbageBill] | None = None
     tiers: Tiers | None = None
+    stale: bool = False
+    login_expired: bool = False
 
     def garbage_for(self, month: str) -> float | None:
         return next((g.amount_cny for g in self.garbage or [] if g.month == month), None)
@@ -125,6 +127,24 @@ class Snapshot:
     @property
     def last_bill(self) -> Bill | None:
         return self.bills[0] if self.bills else None
+
+
+def snapshot_to_dict(snapshot: Snapshot) -> dict:
+    data = asdict(snapshot)
+    del data["stale"], data["login_expired"]
+    return data
+
+
+def snapshot_from_dict(data: dict) -> Snapshot:
+    tiers = data.get("tiers")
+    return Snapshot(
+        **{
+            **data,
+            "bills": [Bill(**bill) for bill in data["bills"]],
+            "garbage": [GarbageBill(**item) for item in data.get("garbage") or []],
+            "tiers": Tiers(tuple(tiers["used"]), tuple(tiers["prices"])) if tiers else None,
+        }
+    )
 
 
 def _num(value) -> float:
