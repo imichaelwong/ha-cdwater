@@ -11,5 +11,5 @@
   "documentation": "https://github.com/imichaelwong/ha-cdwater",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/imichaelwong/ha-cdwater/issues",
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

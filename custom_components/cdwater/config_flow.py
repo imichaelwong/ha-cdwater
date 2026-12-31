@@ -95,6 +95,9 @@ class CdWaterConfigFlow(ConfigFlow, domain="cdwater"):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         entry = self._target_entry()
+        if user_input is None:
+            # Opening the dialog again must not show a code that already expired.
+            self._qr = None
         client = CdWaterClient(async_get_clientsession(self.hass))
         try:
             if user_input is not None and self._qr is not None:
